@@ -1,6 +1,6 @@
 #include "dispatcher.h"
 
-/* Global shared state definitions */
+/* Global shared state definitions - g means global */
 struct timespec g_start_time;
 int g_num_threads = 0;
 int g_num_counters = 0;
@@ -9,7 +9,7 @@ WorkQueue g_queue;
 Stats g_stats;
 pthread_mutex_t g_counter_locks[MAX_COUNTERS];
 
-/* Return monotonic wall time elapsed since program start in milliseconds */
+/* Return monotonic real time elapsed since program start in milliseconds */
 long long get_elapsed_ms(void) {
     struct timespec now;
     clock_gettime(CLOCK_MONOTONIC, &now);
@@ -25,7 +25,22 @@ void sleep_ms(long long ms) {
     struct timespec req, rem;
     req.tv_sec  = ms / 1000;
     req.tv_nsec = (ms % 1000) * 1000000L;
+    /*
+     * nanosleep asks the kernel to block the calling thread for
+     *   the duration in req (requested time). If uninterrupted, it returns 0
+     *   and the loop body never runs. If it equals -1, nanosleep() did not
+     *   finish the full sleep.
+     * errno == EINTR: Checks why it returned -1 ("Interrupted system call",
+     *   meaning a signal woke the thread early). Checking EINTR specifically
+     *   prevents an infinite retry loop on real errors (e.g., EINVAL from an
+     *   invalid tv_nsec value).
+     */
     while (nanosleep(&req, &rem) == -1 && errno == EINTR) {
+        /*
+         * When interrupted by a signal, the kernel writes the remaining
+         * unslept time into rem. Copy rem into req so the next iteration
+         * sleeps only for the leftover duration.
+         */
         req = rem;
     }
 }
@@ -113,7 +128,7 @@ static void init_counter_files(void) {
     }
 }
 
-/* Write final wall-clock and turnaround statistics to stats.txt */
+/* Write final real-clock and turnaround statistics to stats.txt */
 static void write_stats_file(long long total_time_ms) {
     FILE *fp = fopen("stats.txt", "w");
     if (fp == NULL) {
@@ -134,6 +149,7 @@ static void write_stats_file(long long total_time_ms) {
     fprintf(fp, "max job turnaround time: %lld milliseconds\n", max_t);
     fclose(fp);
 }
+
 
 int main(int argc, char *argv[]) {
     /* Capture start time before initialization */
@@ -158,17 +174,19 @@ int main(int argc, char *argv[]) {
         fprintf(stderr, "Error: invalid command line arguments\n");
         return EXIT_FAILURE;
     }
-
+    /* Initiate global variables */
     g_num_threads  = (int)n_threads_ll;
     g_num_counters = (int)n_counters_ll;
     g_log_enabled  = (int)log_ll;
 
+    /* cmd file handling */
     FILE *cmd_fp = fopen(cmdfile, "r");
     if (cmd_fp == NULL) {
         fprintf(stderr, "Error: failed to open command file %s\n", cmdfile);
         return EXIT_FAILURE;
     }
 
+    /* Open logs files if enabled */
     FILE *disp_log = NULL;
     if (g_log_enabled) {
         disp_log = fopen("dispatcher.txt", "w");
@@ -182,14 +200,20 @@ int main(int argc, char *argv[]) {
     /* Initialize stats, counter files, and shared FIFO work queue */
     g_stats.job_count = 0;
     g_stats.sum_turnaround = 0;
-    g_stats.min_turnaround = LLONG_MAX;
+    g_stats.min_turnaround = 0;
     g_stats.max_turnaround = 0;
     pthread_mutex_init(&g_stats.lock, NULL);
 
     init_counter_files();
     queue_init(&g_queue);
 
-    /* Spawn the fixed worker thread pool once during initialization */
+    /*
+     * Start the fixed worker thread pool once during initialization.
+     * - static places these large arrays in static storage
+     *   rather than on main()'s stack, while keeping them private to main().
+     * - thread_ids[i] gives each worker its own stable address for its ID,
+     *   avoiding the race condition of passing &i directly to pthread_create().
+     */
     static pthread_t threads[MAX_THREADS];
     static int thread_ids[MAX_THREADS];
 
@@ -206,12 +230,17 @@ int main(int argc, char *argv[]) {
     while (fgets(line, sizeof(line), cmd_fp) != NULL) {
         strip_newline(line);
 
-        char first_word[MAX_WORD_LEN];
-        const char *p = read_word(line, first_word, MAX_WORD_LEN);
+        /*
+         * Read the first command into a buffer (MAX_LINE_LEN + 1) 
+         * so no token on a valid line can ever be truncated.
+         */
+        char first_word[MAX_LINE_LEN + 1];
+        const char *p = read_word(line, first_word, MAX_LINE_LEN + 1);
         if (first_word[0] == '\0') {
             continue; /* Skip blank lines */
         }
 
+        /* Record the exact real-time read timestamp (used for logging and job turnaround) */
         long long read_time = get_elapsed_ms();
         if (g_log_enabled) {
             fprintf(disp_log, "TIME %lld: read cmd line: %s\n", read_time, line);
@@ -219,15 +248,18 @@ int main(int argc, char *argv[]) {
         }
 
         if (strcmp(first_word, "dispatcher_msleep") == 0) {
-            char arg_word[MAX_WORD_LEN];
+            /* Dispatcher sleeps for the requested milliseconds without busy-waiting */
+            char arg_word[MAX_LINE_LEN + 1];
             long long ms = 0;
-            read_word(p, arg_word, MAX_WORD_LEN);
+            read_word(p, arg_word, MAX_LINE_LEN + 1);
             if (parse_ll(arg_word, &ms)) {
                 sleep_ms(ms);
             }
         } else if (strcmp(first_word, "dispatcher_wait") == 0) {
+            /* Block on the all_done conditional until every previously queued job finishes */
             queue_wait_all(&g_queue);
         } else if (strcmp(first_word, "worker") == 0) {
+            /* Guard against enqueuing a job when there are no worker threads to run it */
             if (g_num_threads == 0) {
                 fprintf(stderr, "Error: worker job received with num_threads == 0\n");
                 exit(EXIT_FAILURE);
@@ -244,6 +276,7 @@ int main(int argc, char *argv[]) {
         pthread_join(threads[i], NULL);
     }
 
+    /* Write to stats file*/
     long long total_time = get_elapsed_ms();
     write_stats_file(total_time);
 

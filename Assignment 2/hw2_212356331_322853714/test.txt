@@ -1,0 +1,38 @@
+worker increment 0
+worker increment 0; increment 0; decrement 0
+worker msleep 30; increment 0
+
+worker repeat 4; increment 1
+worker increment 1; repeat 3; increment 1; msleep 10; decrement 1
+worker repeat 0; increment 1; increment 1
+worker repeat -3; increment 1
+worker increment 1; repeat 5
+
+worker repeat 10; increment 2
+dispatcher_wait
+worker decrement 2
+dispatcher_wait
+worker repeat 11; decrement 2
+dispatcher_wait
+worker increment 2; increment 2
+dispatcher_wait
+
+worker repeat 25; increment 3
+worker repeat 25; increment 3
+worker repeat 20; decrement 3
+worker repeat 10; increment 3; decrement 3
+dispatcher_wait
+
+
+   	  
+   worker    ;;  increment   4  ; ;   decrement 4 ;  increment   4  ;   
+dispatcher_msleep 0
+dispatcher_msleep -10
+worker msleep 0; msleep -25; increment 4
+worker msleep 0000000000000000000000000000000000000005; increment 000000000000000000000000000000000004
+worker increment -1; decrement 5; increment 999; increment 4
+dispatcher_wait
+dispatcher_msleep 40
+dispatcher_wait
+
+worker increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;increment 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;decrement 0;

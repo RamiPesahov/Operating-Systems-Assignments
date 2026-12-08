@@ -10,6 +10,7 @@ void queue_init(WorkQueue *q) {
     pthread_cond_init(&q->all_done, NULL);
 }
 
+/* Must only be called after all worker threads have been joined */
 void queue_destroy(WorkQueue *q) {
     Job *curr = q->head;
     while (curr != NULL) {
@@ -27,6 +28,7 @@ void queue_destroy(WorkQueue *q) {
 
 /* Producer operation: add a new job to the FIFO tail and wake one worker */
 void queue_enqueue(WorkQueue *q, const char *line, long long read_time_ms) {
+    /* Allocate and copy outside the critical section to minimize lock hold time */
     Job *job = malloc(sizeof(Job));
     if (job == NULL) {
         fprintf(stderr, "Error: malloc failed while allocating job\n");
@@ -45,6 +47,7 @@ void queue_enqueue(WorkQueue *q, const char *line, long long read_time_ms) {
         q->tail->next = job;
         q->tail = job;
     }
+    /* pending_jobs counts both queued jobs and jobs currently being executed */
     q->pending_jobs++;
     pthread_cond_signal(&q->has_work);
     pthread_mutex_unlock(&q->lock);
@@ -54,11 +57,12 @@ void queue_enqueue(WorkQueue *q, const char *line, long long read_time_ms) {
 Job *queue_dequeue(WorkQueue *q) {
     pthread_mutex_lock(&q->lock);
 
-    /* Use while (not if) to guard against spurious wakeups */
+    /* Atomically unlocks q->lock while sleeping; while-loop guards against spurious wakeups */
     while (q->head == NULL && !q->shutdown) {
         pthread_cond_wait(&q->has_work, &q->lock);
     }
 
+    /* Exit only after the queue is completely drained AND shutdown is set */
     if (q->head == NULL && q->shutdown) {
         pthread_mutex_unlock(&q->lock);
         return NULL;
@@ -70,6 +74,7 @@ Job *queue_dequeue(WorkQueue *q) {
         q->tail = NULL;
     }
 
+    /* Leave pending_jobs incremented until the worker finishes executing the job */
     pthread_mutex_unlock(&q->lock);
     return job;
 }
@@ -84,7 +89,7 @@ void queue_job_done(WorkQueue *q) {
     pthread_mutex_unlock(&q->lock);
 }
 
-/* Called by dispatcher for dispatcher_wait and final drain before exit */
+/* Block dispatcher until all queued and currently running jobs finish */
 void queue_wait_all(WorkQueue *q) {
     pthread_mutex_lock(&q->lock);
     while (q->pending_jobs > 0) {
@@ -93,7 +98,7 @@ void queue_wait_all(WorkQueue *q) {
     pthread_mutex_unlock(&q->lock);
 }
 
-/* Signal all sleeping worker threads that no more jobs will arrive */
+/* Wake all sleeping workers (broadcast, not signal) so every idle thread exits */
 void queue_shutdown(WorkQueue *q) {
     pthread_mutex_lock(&q->lock);
     q->shutdown = 1;
