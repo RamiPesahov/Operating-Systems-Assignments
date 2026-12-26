@@ -6,8 +6,7 @@
 // - Each accepted client gets its own thread so the server can read messages
 //   from all clients at the same time while still accepting new connections.
 // - All threads share the clients[] array, so we protect it with one mutex
-//   (clients_lock). We don't need condition variables or semaphores because
-//   every thread simply blocks on socket I/O (accept or read).
+//   (clients_lock).
 
 #include <stdio.h>
 #include <stdlib.h>
